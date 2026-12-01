@@ -1766,7 +1766,25 @@ tag must be one of: ${NEWS_TAGS.join(", ")}. Trump and geopolitical items go in 
     await fetchNewsDay(n.date);
   }
   setInterval(() => { if (!document.hidden) autoLogNews(); }, 15 * 60e3);
-  function afterOpen() { loadFF(); autoLogNews(); }
+  function afterOpen() { loadFF(); autoLogNews(); fillOneNoteTradeNotes().catch(() => {}); }
+  // v31: trades brought in from OneNote before v31 only had a line about where the P/L came from; the page's
+  // written notes stayed on the journal day. Copy that day's notes, good and bad points onto the trade, once.
+  // A copy of the journal is kept first in backups/journal-before-onenote-notes.json.
+  async function fillOneNoteTradeNotes() {
+    const STUB = "From your OneNote journal";
+    const fix = [...S.trades.values()].filter((t) => t.source === "onenote" && !t.dayNotesAdded && String(t.notes || "").startsWith(STUB)).map((t) => {
+      const d = S.days.get(t.date) || {}, thoughts = String(d.thoughts || "").trim();
+      const good = Array.isArray(t.good) && t.good.length ? t.good : Array.isArray(d.good) ? [...d.good] : [];
+      const bad = Array.isArray(t.bad) && t.bad.length ? t.bad : Array.isArray(d.bad) ? [...d.bad] : [];
+      if (!thoughts && !good.length && !bad.length) return null;
+      return { ...t, good, bad, dayNotesAdded: true, notes: [thoughts, t.notes].filter(Boolean).join("\n\n") };
+    }).filter(Boolean);
+    if (!fix.length || S.mode !== "folder" || !dir) return;
+    const name = "journal-before-onenote-notes.json";
+    if ((await readText(backupsDir, name)) == null) { const cur = await readText(dir, JOURNAL); if (!cur) return; await writeFile(backupsDir, name, cur); }
+    await putAll("trades", fix);
+    toast(`Added your OneNote notes to ${plural(fix.length, "imported trade")}.`, 7000);
+  }
   // ---------- reading .zip files (the export from Edge Ledger online) ----------
   async function readZip(blob) {
     const buf = new Uint8Array(await blob.arrayBuffer()), dv = new DataView(buf.buffer);
@@ -3796,7 +3814,8 @@ ${String(h).trim()}`;
           const k = perDate.get(r.date) || 0; perDate.set(r.date, k + 1);
           trades.push({ id: `onenote-${r.date}-${k}`, extId: `onenote:${r.date}:${k}`, accountId, source: "onenote", createdAt: now, date: r.date, time: "", instrument: onSymbol(r.market || "NQ"), dir: "",
             session: "", setup: "", size: "", entry: "", exit: "", stop: "", target: "", risk: "", pnl: n.pnl.toFixed(2), followedPlan: null, mistakes: [], tags: [], screenshots: [],
-            notes: [`From your OneNote journal${pnls.length > 1 ? `, page ${k + 1} of this day` : ""}. The P/L is the day's number from the table.`, n.rr != null ? `RR ${n.rr}${n.rrx != null ? `, RRx ${n.rrx}` : ""}.` : "", r.market ? "" : "Market not found in the notes, so it's set to NQ."].filter(Boolean).join(" ") });
+            good: [...r.good], bad: [...r.bad],
+            notes: [String(r.thoughts || "").trim(), [`From your OneNote journal${pnls.length > 1 ? `, page ${k + 1} of this day` : ""}. The P/L is the day's number from the table.`, n.rr != null ? `RR ${n.rr}${n.rrx != null ? `, RRx ${n.rrx}` : ""}.` : "", r.market ? "" : "Market not found in the notes, so it's set to NQ."].filter(Boolean).join(" ")].filter(Boolean).join("\n\n") });
         });
         if (!["new", "merge", "notion"].includes(r.status)) return;
         const prev = days.get(r.date) || S.days.get(r.date) || {}, again = days.has(r.date);
