@@ -888,7 +888,7 @@ tbody tr.click:hover, .item.click:hover { background: var(--sunk); }
                 <div class="field"><span class="flabel">Type</span><div class="chips" id="jKind" data-single></div></div>
                 <div class="field"><span class="flabel">Importance</span><div class="chips" id="jImportance" data-single></div></div>
               </div>
-              <div class="field" id="jNoTradeWhy" hidden style="margin-top:14px"><label for="jRestReason">Why I sat out</label><select id="jRestReason"><option value="">Pick one</option><option>No A+ setup</option><option>High-impact news</option><option>Tired or emotional</option><option>Hit my weekly goal</option><option>Rule after losses</option><option>Holiday / thin market</option><option>Life</option></select></div>
+              <div class="field" id="jNoTradeWhy" hidden style="margin-top:14px"><label for="jRestReason">Why I sat out</label><select id="jRestReason"></select><input id="jRestOther" hidden maxlength="200" placeholder="Type your reason, e.g. Waiting for FOMC" aria-label="Your own reason" style="margin-top:8px"></div>
               <div class="mini" id="jMini"></div>
               <p class="calc" style="margin-top:8px">P/L and RR fill in from the trades you logged on this day.</p>
             </div>
@@ -917,7 +917,7 @@ tbody tr.click:hover, .item.click:hover { background: var(--sunk); }
             <div class="field wide"><label for="jLesson">One lesson to carry forward</label><textarea class="line" id="jLesson" rows="1"></textarea></div>
           </div>
         </details>
-        <div class="actions"><button type="submit" class="btn-primary">Save day</button></div>
+        <div class="actions"><button type="button" class="btn-danger" id="jDelete" hidden>Delete this day</button><button type="submit" class="btn-primary">Save day</button></div>
       </form>
       <div class="panel">
         <div class="panel-head"><h2>Past entries</h2><button type="button" class="btn-small" data-open-import="onenote">Bring in my old journal</button></div>
@@ -2963,6 +2963,28 @@ tag must be one of: ${NEWS_TAGS.join(", ")}. Trump and geopolitical items go in 
     if (e.target.closest?.("#jResult")) syncNoTrade();
   });
   const syncNoTrade = () => ($("jNoTradeWhy").hidden = checkedVals("jResult")[0] !== "No trade");
+  // "Why I sat out": the usual reasons, then any of your own you typed before, then "Other" to type a new one.
+  const REST_REASONS = ["No A+ setup", "High-impact news", "Tired or emotional", "Hit my weekly goal", "Rule after losses", "Holiday / thin market", "Life"], REST_OTHER = "__other";
+  function fillRestReasons(cur) {
+    const own = [...new Set([...S.days.values()].map((d) => String(d.restReason || "").trim()).filter((r) => r && !REST_REASONS.includes(r)))].sort((a, b) => a.localeCompare(b));
+    if (cur && !REST_REASONS.includes(cur) && !own.includes(cur)) own.push(cur);
+    const opt = (v, label = v) => `<option value="${esc(v)}">${esc(label)}</option>`;
+    $("jRestReason").innerHTML = opt("", "Pick one") + REST_REASONS.map((r) => opt(r)).join("") + (own.length ? `<optgroup label="My own reasons">${own.map((r) => opt(r)).join("")}</optgroup>` : "") + opt(REST_OTHER, "Other (type my own)…");
+    $("jRestReason").value = cur || ""; $("jRestOther").value = ""; $("jRestOther").hidden = true;
+  }
+  const restReasonVal = () => { const v = $("jRestReason").value; return v === REST_OTHER ? $("jRestOther").value.trim() : v; };
+  $("jRestReason").addEventListener("change", () => { const other = $("jRestReason").value === REST_OTHER; $("jRestOther").hidden = !other; if (other) $("jRestOther").focus(); });
+  // Delete this day: shown only once the day has been saved. Two clicks, like deleting a trade.
+  let dayDeleteArmed = false;
+  const syncDayDelete = (reset) => { const b = $("jDelete"); b.hidden = !S.days.has(loadedDay); if (reset || b.hidden) { dayDeleteArmed = false; b.textContent = "Delete this day"; } };
+  $("jDelete").addEventListener("click", () => {
+    const date = loadedDay; if (!date || !S.days.has(date)) return;
+    if (!dayDeleteArmed) { dayDeleteArmed = true; $("jDelete").textContent = "Click again to delete"; return; }
+    const files = [...(S.days.get(date).screenshots || [])], n = [...S.trades.values()].filter((t) => t.date === date).length;
+    dayDirty = false; loadedDay = null;
+    persist(() => backend.del("days", date), n ? `Day deleted. Your ${plural(n, "trade")} on this day ${n === 1 ? "is" : "are"} kept.` : "Day deleted").then((ok) => { if (ok) dropShots(files); else pendingDrops.push(...files); });
+    if (loadedDay !== date) loadDay(date);
+  });
   function updatePrePill() {
     const ids = gateIds(), on = checkedVals("jChecks"), n = ids.filter((k) => on.includes(k)).length, st = num(document.querySelector("#jMood input:checked")?.value);
     const [c, txt] = st && st < 3 ? ["bad", "Sit out or half risk"] : !ids.length ? ["", "No checklist yet"] : n === ids.length ? ["ok", "Ready to trade"] : ["warn", `${n} of ${ids.length} checked`];
@@ -2971,7 +2993,7 @@ tag must be one of: ${NEWS_TAGS.join(", ")}. Trump and geopolitical items go in 
   $("jPre").addEventListener("change", updatePrePill);
   $("jPre").addEventListener("toggle", () => { try { localStorage.setItem(LS_KEY + "-pre", $("jPre").open ? "1" : "0"); } catch {} });
   function loadDay(date, soft) {
-    if (soft && loadedDay === date) { updateDayPnl(date); $("jMarket").innerHTML = marketHtml(date); return; }
+    if (soft && loadedDay === date) { updateDayPnl(date); $("jMarket").innerHTML = marketHtml(date); syncDayDelete(); return; }
     if (dayDirty && loadedDay) saveDay(true); // never throw away typed text when the page reloads the form
     loadedDay = date; $("jDate").value = date; dayDirty = false;
     const d = S.days.get(date) || {}, g = d.gate || {}, L = lists();
@@ -2986,7 +3008,7 @@ tag must be one of: ${NEWS_TAGS.join(", ")}. Trump and geopolitical items go in 
     pickOne("jResult", "jr", DAY_RESULTS, d.result || (d.noTrade || d.bias === "No trade day" ? "No trade" : ""));
     pickOne("jKind", "jk", DAY_KINDS, d.kind || "");
     pickOne("jImportance", "ji", DAY_IMPORTANCE, d.importance ? String(d.importance) : "");
-    $("jRestReason").value = d.restReason || ""; syncNoTrade();
+    fillRestReasons(String(d.restReason || "").trim()); syncNoTrade(); syncDayDelete(true);
     $("jThoughts").value = d.thoughts ?? d.review ?? "";
     $("jFeelBefore").innerHTML = chipList("jfb", L.emotions, d.feelBefore || []);
     $("jFeelAfter").innerHTML = chipList("jfa", L.emotions, d.feelAfter || []);
@@ -3019,13 +3041,14 @@ tag must be one of: ${NEWS_TAGS.join(", ")}. Trump and geopolitical items go in 
     const gate = { ...(prev.gate || {}), state: num(document.querySelector("#jMood input:checked")?.value), checks: [...((prev.gate || {}).checks || []).filter((k) => !gateIds().includes(k)), ...checkedVals("jChecks")], at: Date.now() };
     const d = { ...prev, id: date, date, mood: gate.state, bias: checkedVals("jBias")[0] || "", plan: $("jPlan").value.trim(),
       markets: checkedVals("jMarkets"), result, kind: checkedVals("jKind")[0] || "", importance: checkedVals("jImportance")[0] || "",
-      noTrade: result === "No trade", restReason: result === "No trade" ? $("jRestReason").value : "",
+      noTrade: result === "No trade", restReason: result === "No trade" ? restReasonVal() : "",
       thoughts: $("jThoughts").value.trim(), feelBefore: checkedVals("jFeelBefore"), feelAfter: checkedVals("jFeelAfter"), good: bulletValues("jGood"), bad: bulletValues("jBad"),
       grade: $("jGrade").value, lesson: $("jLesson").value.trim(), news: checkedVals("jNews"), newsNotes: $("jNewsNotes").value.trim(), screenshots: [...dayShots], updatedAt: Date.now() };
     if (prev.gate || gate.state || gate.checks.length) d.gate = gate; // only days where the pre-trade check was used carry one
     if (prev.thoughts == null) delete d.review; // the old review text now lives in Thoughts
     dayDirty = false;
     S.days.set(date, d);
+    if (loadedDay === date && d.restReason && $("jRestReason").value === REST_OTHER) fillRestReasons(d.restReason); // the new reason joins "My own reasons"
     if (!quiet && d.noTrade && [...S.trades.values()].some((t) => t.date === date)) toast("Heads up: you have trades logged on this day.");
     return persist(() => backend.put("days", d), quiet ? `Saved ${fmtDay(date)}` : "Day saved");
   }
@@ -4537,6 +4560,49 @@ ${String(h).trim()}`;
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); sxShow(); return; }
     if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && $("sx").hidden && !e.target.closest?.("input, textarea, select, [contenteditable]")) { e.preventDefault(); sxShow(); }
+  });
+
+  // ---------- trades sent from Replay Desk ----------
+  // Replay Desk (also opened from this computer in Chrome) leaves trades in "replaydesk.toLedger", or copies one to the clipboard.
+  // The first waiting trade opens here as a filled-in "Log a trade" form; nothing is saved until you press Save.
+  const RD_INBOX = "replaydesk.toLedger";
+  function rdQueue() { try { const q = JSON.parse(localStorage.getItem(RD_INBOX) || "[]"); return Array.isArray(q) ? q : []; } catch { return []; } }
+  function rdOpen(r) {
+    openEditor(null);
+    ["date", "time", "instrument", "dir", "session", "entry", "stop", "target", "exit", "origStop", "notes"].forEach((k) => { if (r[k] != null && r[k] !== "") $(F[k]).value = String(r[k]); });
+    const risk = num($("tRisk").value);
+    if (r.resultR != null && risk > 0) $("tPnl").value = String(Math.round(r.resultR * risk * 100) / 100);
+    $("tMore").open = true;
+    syncTimePicks(); syncInstrumentPick(); updateMarket(); updateCalc(); renderTradeDayShots();
+    toast(`${r.dir} ${r.instrument} from Nocta${r.resultR != null ? "" : " (still open on the chart, so add the P&L)"}. Add your notes, then Save.`);
+  }
+  function pullReplayDesk() {
+    if (S.mode !== "folder" || document.hidden || !$("gate").hidden || !$("view-editor").hidden) return;
+    const q = rdQueue(); if (!q.length) return;
+    const r = q.shift();
+    try { q.length ? localStorage.setItem(RD_INBOX, JSON.stringify(q)) : localStorage.removeItem(RD_INBOX); } catch {}
+    rdOpen(r);
+  }
+  // On a website, Nocta opens Edge Ledger with the trade packed in the link (#nocta=...). That part never leaves the browser.
+  function takeHashTrade() {
+    const m = location.hash.match(/^#nocta=(.+)$/); if (!m) return;
+    try { const r = JSON.parse(decodeURIComponent(m[1])); if (r && r.replayDesk) { const q = rdQueue(); q.push(r); localStorage.setItem(RD_INBOX, JSON.stringify(q.slice(-20))); } } catch {}
+    history.replaceState(null, "", location.pathname + location.search);
+    pullReplayDesk();
+  }
+  takeHashTrade(); window.addEventListener("hashchange", takeHashTrade);
+  window.addEventListener("focus", pullReplayDesk);
+  document.addEventListener("visibilitychange", pullReplayDesk);
+  window.addEventListener("storage", (e) => { if (e.key === RD_INBOX) pullReplayDesk(); });
+  setInterval(pullReplayDesk, 2000);
+  document.addEventListener("paste", (e) => {
+    if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    let r = null; try { r = JSON.parse((e.clipboardData || window.clipboardData).getData("text")); } catch {}
+    if (!r || !r.replayDesk || S.mode !== "folder") return;
+    e.preventDefault();
+    const q = rdQueue().filter((x) => !(x.date === r.date && x.time === r.time && x.entry === r.entry));
+    try { q.length ? localStorage.setItem(RD_INBOX, JSON.stringify(q)) : localStorage.removeItem(RD_INBOX); } catch {}
+    rdOpen(r);
   });
 
   // ---------- boot ----------
