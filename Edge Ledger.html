@@ -4574,6 +4574,9 @@ ${String(h).trim()}`;
     if (r.resultR != null && risk > 0) $("tPnl").value = String(Math.round(r.resultR * risk * 100) / 100);
     $("tMore").open = true;
     syncTimePicks(); syncInstrumentPick(); updateMarket(); updateCalc(); renderTradeDayShots();
+    if (typeof r.shot === "string" && r.shot.startsWith("data:image/")) {
+      fetch(r.shot).then((x) => x.blob()).then((b) => uploadShots([new File([b], "nocta-chart." + (b.type === "image/png" ? "png" : "jpg"), { type: b.type })])).catch(() => toast("The chart picture couldn't be added."));
+    }
     toast(`${r.dir} ${r.instrument} from Nocta${r.resultR != null ? "" : " (still open on the chart, so add the P&L)"}. Add your notes, then Save.`);
   }
   function pullReplayDesk() {
@@ -4586,7 +4589,7 @@ ${String(h).trim()}`;
   // On a website, Nocta opens Edge Ledger with the trade packed in the link (#nocta=...). That part never leaves the browser.
   function takeHashTrade() {
     const m = location.hash.match(/^#nocta=(.+)$/); if (!m) return;
-    try { const r = JSON.parse(decodeURIComponent(m[1])); if (r && r.replayDesk) { const q = rdQueue(); q.push(r); localStorage.setItem(RD_INBOX, JSON.stringify(q.slice(-20))); } } catch {}
+    try { const r = JSON.parse(decodeURIComponent(m[1])); if (r && r.replayDesk) { const q = rdQueue(); q.push(r); localStorage.setItem(RD_INBOX, JSON.stringify(q.slice(-3))); } } catch {}
     history.replaceState(null, "", location.pathname + location.search);
     pullReplayDesk();
   }
